@@ -13,6 +13,15 @@
             <div v-if="order" class="flex items-center gap-3">
                 <StatusBadge :status="order.status" />
                 <button
+                    v-if="order.status === 'partially_shipped' && hasUnshippedItems"
+                    type="button"
+                    class="rounded border border-rose-300 bg-white px-3 py-1.5 text-sm font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                    :disabled="loading"
+                    @click="openCancelRemainingModal"
+                >
+                    Cancel Remaining Items
+                </button>
+                <button
                     type="button"
                     class="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
                     @click="openRefundModal"
@@ -63,6 +72,55 @@
             </template>
         </AppTable>
 
+        <AppModal
+            :open="cancelRemainingModalOpen"
+            title="Konfirmasi Pembatalan Sisa Item"
+            @close="cancelRemainingModalOpen = false"
+        >
+            <div class="space-y-3 text-sm text-slate-700">
+                <p>
+                    Kamu akan membatalkan seluruh item yang belum dikirim pada order
+                    <strong>{{ order?.invoice_no }}</strong>.
+                </p>
+                <div class="rounded border border-slate-200 p-3">
+                    <div class="mb-2 font-medium text-slate-900">Sisa item yang dibatalkan</div>
+                    <div
+                        v-for="item in remainingItems"
+                        :key="item.id"
+                        class="flex justify-between gap-4 border-b border-slate-100 py-1 last:border-0"
+                    >
+                        <span>{{ item.product?.name }} ({{ item.warehouse?.code }})</span>
+                        <span class="font-medium">{{ item.qty_ordered - item.qty_shipped - item.qty_cancelled }} unit</span>
+                    </div>
+                </div>
+                <p class="text-slate-500">
+                    Reserved stock akan dilepas kembali ke gudang asal dan credit terpakai
+                    pelanggan akan dipulihkan. Status order akan menjadi Completed karena
+                    sebagian item sudah dikirim.
+                </p>
+                <p class="font-medium text-rose-700">Tindakan ini tidak dapat dibatalkan.</p>
+            </div>
+
+            <template #footer>
+                <button
+                    type="button"
+                    :disabled="loading"
+                    class="rounded border border-slate-300 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    @click="cancelRemainingModalOpen = false"
+                >
+                    Kembali
+                </button>
+                <button
+                    type="button"
+                    :disabled="loading || remainingItems.length === 0"
+                    class="rounded bg-rose-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-rose-700 disabled:opacity-50"
+                    @click="submitCancelRemaining"
+                >
+                    {{ loading ? 'Memproses...' : 'Ya, Batalkan Sisa Item' }}
+                </button>
+            </template>
+        </AppModal>
+
         <AppModal :open="refundModalOpen" title="Proses Partial Refund" @close="refundModalOpen = false">
             <div class="space-y-3">
                 <div
@@ -106,7 +164,7 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import AppModal from '../components/AppModal.vue';
 import AppTable from '../components/AppTable.vue';
@@ -118,6 +176,9 @@ const { loading, error, request } = useApi();
 
 const order = ref(null);
 const refundModalOpen = ref(false);
+const cancelRemainingModalOpen = ref(false);
+const cancelRemainingIdempotencyKey = ref(null);
+const refundIdempotencyKey = ref(null);
 const refundForm = ref([]);
 
 const itemColumns = [
@@ -153,6 +214,22 @@ function openRefundModal() {
         }))
         .filter((item) => item.maxQty > 0);
     refundModalOpen.value = true;
+}
+
+async function submitCancelRemaining() {
+    if (!order.value || remainingItems.value.length === 0) return;
+
+    const idempotencyKey = cancelRemainingIdempotencyKey.value || createIdempotencyKey('cancel');
+
+    await request(`/orders/${order.value.id}/cancel-remaining`, {
+        method: 'POST',
+        headers: { 'Idempotency-Key': idempotencyKey },
+        body: JSON.stringify({ idempotency_key: idempotencyKey }),
+    });
+
+    cancelRemainingModalOpen.value = false;
+    cancelRemainingIdempotencyKey.value = null;
+    await fetchOrder();
 }
 
 async function submitRefund() {

@@ -12,8 +12,25 @@ class DiscountAllocationService
      */
     public function calculateItemRefundAmount(Order $order, OrderItem $item, int $refundQty): int
     {
-        $grossAmount = $item->unit_price * $refundQty;
-        $proportionalDiscount = (int) round($item->allocated_discount * ($refundQty / $item->qty_ordered));
+        $netAmount = $this->calculateItemNetAmount($item, $refundQty);
+
+        return $netAmount + (int) round($netAmount * 0.11);
+    }
+
+    /**
+     * Credit released for cancelled, unshipped quantities includes 11% VAT.
+     */
+    public function calculateItemCreditReleaseAmount(Order $order, OrderItem $item, int $cancelQty): int
+    {
+        $netAmount = $this->calculateItemNetAmount($item, $cancelQty);
+
+        return $netAmount + (int) round($netAmount * 0.11);
+    }
+
+    private function calculateItemNetAmount(OrderItem $item, int $qty): int
+    {
+        $grossAmount = $item->unit_price * $qty;
+        $proportionalDiscount = (int) round($item->allocated_discount * ($qty / $item->qty_ordered));
 
         return max(0, $grossAmount - $proportionalDiscount);
     }
